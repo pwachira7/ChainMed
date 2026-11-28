@@ -77,6 +77,7 @@ try {
       env: {
         ...process.env,
         RPC_URL: `http://${host}:${port}`,
+        WEB_ORIGIN: process.env.WEB_ORIGIN || "http://localhost:5273",
         CHAINMED_UPLOAD_DIR: process.cwd() + "/.local/test-uploads",
       },
     },

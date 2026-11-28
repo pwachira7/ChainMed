@@ -523,6 +523,8 @@ describe.sequential("local improvements security and evidence", () => {
     expect(f.latestCheck.result).toBe("MISSING_OFF_CHAIN_RECORD");
   });
   it("suggests readable finding types and pages findings without dropping evidence", async () => {
+    // Create a second isolated missing-record finding so page 2 exists.
+    await verifyBatch(users.AUDITOR, [randomUUID()]);
     const before = await db.integrityVerificationFinding.count();
     const suggestions = await api
       .get("/api/search/suggestions?context=findings&q=integrity%20mismatch")

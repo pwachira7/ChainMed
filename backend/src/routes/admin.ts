@@ -1,3 +1,5 @@
+import { roles, displayUser } from "../services/presentation.js";
+import { pageSchema } from "./incidents.js";
 import { Router } from "express";
 import { z } from "zod";
 import { db } from "../config/db.js";
@@ -11,10 +13,46 @@ users.use(authenticate, permit("users:manage"));
 users.get(
   "/",
   wrap(async (req, res) => {
+    const { page, limit, q } = pageSchema.parse(req.query);
+    const input = z
+      .object({
+        role: z.enum(["ADMIN", "STAFF", "AUDITOR", "CITIZEN"]).optional(),
+        userId: z.string().uuid().optional(),
+        active: z.enum(["true", "false"]).optional(),
+      })
+      .parse(req.query);
+    const matchingRoles = q
+      ? Object.entries(roles)
+          .filter(([, v]) => v.toLowerCase().includes(q.toLowerCase()))
+          .map(([k]) => k)
+          .filter((k) => ["ADMIN", "STAFF", "AUDITOR", "CITIZEN"].includes(k))
+      : [];
+    const where: any = {
+      ...(input.role ? { role: input.role } : {}),
+      ...(input.userId ? { id: input.userId } : {}),
+      ...(input.active ? { active: input.active === "true" } : {}),
+      ...(q
+        ? {
+            OR: [
+              { name: { contains: q, mode: "insensitive" } },
+              { email: { contains: q, mode: "insensitive" } },
+              { role: { in: matchingRoles } },
+            ],
+          }
+        : {}),
+    };
+    const [data, total] = await Promise.all([
+      db.user.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      db.user.count({ where }),
+    ]);
     res.json({
-      data: (await db.user.findMany({ orderBy: { createdAt: "desc" } })).map(
-        publicUser,
-      ),
+      data: data.map(publicUser),
+      pagination: { page, limit, total },
     });
   }),
 );
@@ -26,6 +64,8 @@ users.patch(
   wrap(async (req, res) => {
     const input = z
       .object({
+        reason: z.string().trim().min(10).max(500),
+        confirmAdmin: z.boolean().optional(),
         role: z.enum(["ADMIN", "STAFF", "AUDITOR", "CITIZEN"]).optional(),
         active: z.boolean().optional(),
       })
@@ -53,7 +93,22 @@ users.patch(
             "Reassign active incidents before changing staff access",
           );
       }
-      const user = await tx.user.update({ where: { id: old.id }, data: input });
+      if (input.role === "ADMIN" && old.role !== "ADMIN" && !input.confirmAdmin)
+        throw new HttpError(400, "Confirm administrator access explicitly");
+      if (
+        old.role === "ADMIN" &&
+        old.active &&
+        ((input.role && input.role !== "ADMIN") || input.active === false) &&
+        (await tx.user.count({ where: { role: "ADMIN", active: true } })) <= 1
+      )
+        throw new HttpError(
+          409,
+          "The last active administrator must be retained",
+        );
+      const user = await tx.user.update({
+        where: { id: old.id },
+        data: { role: input.role, active: input.active },
+      });
       await tx.session.updateMany({
         where: { userId: old.id },
         data: { revokedAt: new Date() },
@@ -64,7 +119,14 @@ users.patch(
         resourceType: "User",
         resourceId: old.id,
         requestId: req.requestId,
-        metadata: { oldRole: old.role, role: user.role, active: user.active },
+        metadata: {
+          changeVersion: 1,
+          oldRole: old.role,
+          role: user.role,
+          oldActive: old.active,
+          active: user.active,
+          reason: input.reason,
+        },
       });
       return user;
     });
@@ -72,15 +134,17 @@ users.patch(
   }),
 );
 export const staff = Router();
-staff.use(authenticate, permit("incident:manage"));
+staff.use(authenticate, permit("users:manage"));
 staff.get(
   "/",
   wrap(async (req, res) => {
     res.json({
-      data: await db.user.findMany({
-        where: { role: "STAFF", active: true },
-        select: { id: true, name: true },
-      }),
+      data: (
+        await db.user.findMany({
+          where: { role: "STAFF", active: true },
+          select: { id: true, name: true, avatarKey: true },
+        })
+      ).map(displayUser),
     });
   }),
 );
@@ -89,13 +153,35 @@ notifications.use(authenticate);
 notifications.get(
   "/",
   wrap(async (req, res) => {
+    const permitted =
+      req.user!.role === "ADMIN" || req.user!.role === "AUDITOR";
     res.json({
+      unreadCount: permitted
+        ? await db.notification.count({
+            where: { userId: req.user!.id, readAt: null },
+          })
+        : 0,
       data: await db.notification.findMany({
-        where: { userId: req.user!.id },
+        where: {
+          userId: req.user!.id,
+          ...(req.user!.role === "ADMIN" || req.user!.role === "AUDITOR"
+            ? {}
+            : { id: "__no_permitted_findings__" }),
+        },
         orderBy: { createdAt: "desc" },
         take: 100,
       }),
     });
+  }),
+);
+notifications.patch(
+  "/read-all",
+  wrap(async (req, res) => {
+    await db.notification.updateMany({
+      where: { userId: req.user!.id, readAt: null },
+      data: { readAt: new Date() },
+    });
+    res.json({ data: { ok: true } });
   }),
 );
 notifications.patch(

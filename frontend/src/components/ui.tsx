@@ -1,4 +1,5 @@
 import React from "react";
+import { request } from "../services/api";
 import { HeartPulse } from "lucide-react";
 import { human } from "../utils/format";
 
@@ -18,21 +19,27 @@ export function Pager({
   page,
   setPage,
   total,
+  pageSize = 20,
 }: {
   page: number;
   setPage: (n: number) => void;
   total: number;
+  pageSize?: number;
 }) {
   return (
     <div className="pager">
       <span>
-        {total} records · Page {page}
+        {total} records · Page {page} of{" "}
+        {Math.max(1, Math.ceil(total / pageSize))}
       </span>
       <div>
         <button disabled={page === 1} onClick={() => setPage(page - 1)}>
           Previous
         </button>
-        <button disabled={page * 20 >= total} onClick={() => setPage(page + 1)}>
+        <button
+          disabled={page * pageSize >= total}
+          onClick={() => setPage(page + 1)}
+        >
           Next
         </button>
       </div>
@@ -73,5 +80,103 @@ export function Brand() {
         ChainMed<small>CARE. CONNECTED. PROTECTED.</small>
       </div>
     </div>
+  );
+}
+
+export function Copy({
+  value,
+  label = "Copy",
+}: {
+  value: string;
+  label?: string;
+}) {
+  const [copied, setCopied] = React.useState(false);
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+        } catch {
+          setCopied(false);
+        }
+      }}
+    >
+      {copied ? "Copied" : label}
+    </button>
+  );
+}
+export function PasswordInput(
+  props: React.InputHTMLAttributes<HTMLInputElement>,
+) {
+  const [show, setShow] = React.useState(false);
+  return (
+    <span className="password-control">
+      <input
+        {...props}
+        aria-label={
+          props["aria-label"] ??
+          (props.name === "currentPassword"
+            ? "Current password"
+            : props.name === "newPassword"
+              ? "New password"
+              : "Password")
+        }
+        type={show ? "text" : "password"}
+      />
+      <button
+        type="button"
+        aria-label={(show ? "Hide" : "Show") + " " + (props.name ?? "password")}
+        aria-pressed={show}
+        onClick={() => setShow(!show)}
+      >
+        {show ? "Hide" : "Show"}
+      </button>
+    </span>
+  );
+}
+export function Avatar({
+  user,
+  size = "normal",
+}: {
+  user: any;
+  size?: "small" | "normal";
+}) {
+  const [src, setSrc] = React.useState("");
+  React.useEffect(() => {
+    let live = true;
+    setSrc("");
+    if (user?.avatarUrl)
+      request(user.avatarUrl.replace(/^\/api/, ""))
+        .then((r: any) => {
+          if (live) setSrc(r.data.src);
+        })
+        .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [user?.avatarUrl]);
+  return (
+    <span
+      className={"avatar" + (size === "small" ? " small" : "")}
+      role="img"
+      aria-label={
+        user?.name ? `Current profile: ${user.name}` : "Profile unavailable"
+      }
+    >
+      {src ? (
+        <img src={src} alt="" />
+      ) : (
+        (user?.name ?? "?")
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((s: string) => s[0])
+          .slice(0, 2)
+          .join("")
+      )}
+    </span>
   );
 }

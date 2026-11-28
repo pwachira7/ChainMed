@@ -1,3 +1,4 @@
+import { linkIssues } from "../backend/src/services/continuity.js";
 import { describe, it, expect } from "vitest";
 import { canonical, sha256 } from "../backend/src/utils/security.js";
 import {
@@ -39,5 +40,16 @@ describe("deterministic commitments and least privilege", () => {
       ),
     ).toBe(true);
     expect(transitions.SUBMITTED).not.toContain("CLOSED");
+  });
+  it("checks stored digest links separately from event hashes", () => {
+    const rows = [
+      { id: "a", digest: "aa", previousDigest: null },
+      { id: "b", digest: "bb", previousDigest: "aa" },
+    ];
+    expect(linkIssues(rows)).toEqual([]);
+    expect(linkIssues([rows[1]])).toHaveLength(1);
+    expect(
+      linkIssues([rows[0], { ...rows[1], previousDigest: "changed" }]),
+    ).toHaveLength(1);
   });
 });

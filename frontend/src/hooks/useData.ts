@@ -3,6 +3,7 @@ import { request } from "../services/api";
 export function useData<T = any>(url: string) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
+  const [dataUrl, setDataUrl] = useState("");
   const [loading, setLoading] = useState(true);
   const generation = useRef(0);
   const reload = useCallback(async () => {
@@ -11,7 +12,10 @@ export function useData<T = any>(url: string) {
     setError("");
     try {
       const result = await request<T>(url);
-      if (version === generation.current) setData(result);
+      if (version === generation.current) {
+        setData(result);
+        setDataUrl(url);
+      }
     } catch (e) {
       if (version === generation.current) setError((e as Error).message);
     } finally {
@@ -24,5 +28,5 @@ export function useData<T = any>(url: string) {
       generation.current++;
     };
   }, [reload]);
-  return { data, error, loading, reload };
+  return { data, dataUrl, error, loading, reload };
 }

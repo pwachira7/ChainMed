@@ -21,6 +21,6 @@ export default defineConfig({
     globalSetup: ["./tests/setup.ts"],
     setupFiles: ["./tests/env.ts"],
     reporters: ["default", "json"],
-    outputFile: { json: "docs/testing/vitest-results.json" },
+    outputFile: { json: ".local/testing/vitest-results.json" },
   },
 });

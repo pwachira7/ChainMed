@@ -2,6 +2,12 @@ import { test, expect } from "@playwright/test";
 import dotenv from "dotenv";
 import fs from "node:fs";
 dotenv.config();
+if (process.env.CHAINMED_E2E_ISOLATED !== "1")
+  throw new Error(
+    "Set CHAINMED_E2E_ISOLATED=1 only for an isolated demo database and blockchain; this suite writes synthetic records.",
+  );
+const target = new URL(process.env.CHAINMED_E2E_URL || "http://localhost:5173");
+if (!["127.0.0.1", "localhost"].includes(target.hostname) || target.port === "5173") throw new Error("Browser suite requires a separate local instance on a non-presentation port");
 async function signIn(page: import("@playwright/test").Page, role: string) {
   await page.goto("/login");
   await page.getByLabel("Email address").fill(role + "@chainmed.demo");
@@ -21,7 +27,7 @@ test("citizen submits an incident, follows status, and cannot open audit pages",
     .getByRole("link", { name: "Report an incident", exact: true })
     .click();
   await page
-    .getByRole("combobox", { name: "Category", exact: true })
+    .getByRole("combobox", { name: "Category (required)", exact: true })
     .selectOption("Welfare check");
   await page
     .getByLabel("General location")
@@ -45,14 +51,14 @@ test("administrator reviews, assigns and coordinates the citizen report", async 
   page,
 }) => {
   await signIn(page, "admin");
-  fs.mkdirSync("docs/screenshots", { recursive: true });
+  fs.mkdirSync(".local/screenshots", { recursive: true });
   await page.screenshot({
-    path: "docs/screenshots/admin-overview.png",
+    path: ".local/screenshots/admin-overview.png",
     fullPage: true,
   });
   await page.getByRole("link", { name: "Care incidents", exact: true }).click();
   await page
-    .getByRole("textbox", { name: "Search incidents" })
+    .getByRole("combobox", { name: "Search incidents" })
     .fill("Fictional Playwright Community Hub");
   await page
     .getByRole("row")
@@ -75,7 +81,7 @@ test("assigned staff updates operational notes and status", async ({
   await signIn(page, "staff");
   await page.getByRole("link", { name: "Care incidents", exact: true }).click();
   await page
-    .getByRole("textbox", { name: "Search incidents" })
+    .getByRole("combobox", { name: "Search incidents" })
     .fill("Fictional Playwright Community Hub");
   await page
     .getByRole("row")
@@ -102,13 +108,13 @@ test("auditor verifies inventory, downloads evidence, and sees notifications", a
   await page.getByRole("link", { name: "Audit trail", exact: true }).click();
   await page.getByRole("button", { name: "Verify full inventory" }).click();
   await expect(
-    page.getByRole("heading", { name: "Verification completed" }),
+    page.getByRole("status").filter({ hasText: "Check completed" }),
   ).toBeVisible();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "CSV", exact: true }).click();
   expect((await download).suggestedFilename()).toBe("chainmed-audit.csv");
   await page.screenshot({
-    path: "docs/screenshots/audit-trail.png",
+    path: ".local/screenshots/audit-trail.png",
     fullPage: true,
   });
   await page
@@ -132,7 +138,7 @@ test("mobile layout remains navigable", async ({ page }) => {
     ),
   ).toBe(true);
   await page.screenshot({
-    path: "docs/screenshots/mobile-incidents.png",
+    path: ".local/screenshots/mobile-incidents.png",
     fullPage: true,
   });
 });

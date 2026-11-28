@@ -1,3 +1,13 @@
+import { verifyLinks } from "../services/continuity.js";
+import { checks } from "../services/checks.js";
+import { env } from "../config/index.js";
+import {
+  actions,
+  findingLabels,
+  roles,
+  identities,
+  presentEvents,
+} from "../services/presentation.js";
 import { Router } from "express";
 import { z } from "zod";
 import PDFDocument from "pdfkit";
@@ -11,10 +21,14 @@ import { HttpError } from "../utils/security.js";
 import { pageSchema } from "./incidents.js";
 export const audit = Router();
 audit.use(authenticate, permit("audit:read"));
-function filters(query: Record<string, unknown>): Prisma.AuditEventWhereInput {
+async function filters(
+  query: Record<string, unknown>,
+): Promise<Prisma.AuditEventWhereInput> {
   const input = z
     .object({
       q: z.string().max(100).optional(),
+      resourceId: z.string().max(100).optional(),
+      verification: z.enum(["include", "exclude", "only"]).optional(),
       role: z.string().max(20).optional(),
       action: z.string().max(80).optional(),
       actorId: z.string().max(100).optional(),
@@ -23,11 +37,53 @@ function filters(query: Record<string, unknown>): Prisma.AuditEventWhereInput {
       to: z.string().datetime().optional(),
     })
     .parse(query);
+  const matchingActors = input.q
+    ? await db.user.findMany({
+        where: { name: { contains: input.q, mode: "insensitive" } },
+        select: { id: true },
+      })
+    : [];
+  const matchingIncidents = input.q
+    ? await db.incident.findMany({
+        where: { reference: { contains: input.q, mode: "insensitive" } },
+        select: { id: true },
+      })
+    : [];
+  const actionKeys = input.q
+    ? Object.entries(actions)
+        .filter(([k, v]) =>
+          (k + " " + v).toLowerCase().includes(input.q!.toLowerCase()),
+        )
+        .map(([k]) => k)
+    : [];
   return {
+    ...(input.verification === "exclude"
+      ? {
+          NOT: {
+            action: {
+              in: ["INTEGRITY_VERIFICATION", "HASH_CHAIN_VERIFICATION"],
+            },
+          },
+        }
+      : input.verification === "only"
+        ? {
+            AND: [
+              {
+                action: {
+                  in: ["INTEGRITY_VERIFICATION", "HASH_CHAIN_VERIFICATION"],
+                },
+              },
+            ],
+          }
+        : {}),
+    ...(input.resourceId ? { resourceId: input.resourceId } : {}),
     ...(input.q
       ? {
           OR: [
-            { id: { contains: input.q } },
+            { id: { contains: input.q, mode: "insensitive" } },
+            { actorId: { in: matchingActors.map((u) => u.id) } },
+            { resourceId: { in: matchingIncidents.map((i) => i.id) } },
+            { action: { in: actionKeys } },
             { action: { contains: input.q, mode: "insensitive" } },
             { resourceId: { contains: input.q } },
           ],
@@ -47,26 +103,84 @@ function filters(query: Record<string, unknown>): Prisma.AuditEventWhereInput {
       : {}),
   };
 }
+async function auditWhere(
+  query: Record<string, unknown>,
+): Promise<Prisma.AuditEventWhereInput> {
+  let where = await filters(query);
+  const integrity = z
+    .enum([
+      "NOT_CHECKED",
+      "VERIFIED",
+      "HASH_MISMATCH",
+      "MISSING_BLOCKCHAIN_ANCHOR",
+      "PENDING_CONFIRMATION",
+      "MISSING_OFF_CHAIN_RECORD",
+      "VERIFICATION_ERROR",
+    ])
+    .optional()
+    .parse(query.integrity);
+  if (integrity) {
+    const latest = new Map((await checks()).map((r) => [r.eventId, r.result]));
+    where = {
+      AND: [
+        where,
+        {
+          id: {
+            ...(integrity === "NOT_CHECKED"
+              ? { notIn: [...latest.keys()] }
+              : {
+                  in: [...latest]
+                    .filter(([, v]) => v === integrity)
+                    .map(([k]) => k),
+                }),
+          },
+        },
+      ],
+    };
+  }
+
+  return where;
+}
 audit.get(
   "/summary",
   wrap(async (req, res) => {
-    const [events, confirmed, pending, failed, alerts, latestRun] =
-      await Promise.all([
-        db.auditEvent.count(),
-        db.blockchainAnchor.count({ where: { status: "CONFIRMED" } }),
-        db.blockchainAnchor.count({
-          where: { status: { in: ["PENDING", "SUBMITTED"] } },
-        }),
-        db.blockchainAnchor.count({ where: { status: "FAILED" } }),
-        db.integrityVerificationFinding.count({
-          where: { status: { in: ["OPEN", "ACKNOWLEDGED"] } },
-        }),
-        db.integrityVerificationRun.findFirst({
-          orderBy: { startedAt: "desc" },
-        }),
-      ]);
+    const [
+      events,
+      confirmed,
+      pending,
+      failed,
+      alerts,
+      latestRun,
+      latestChainRun,
+    ] = await Promise.all([
+      db.auditEvent.count(),
+      db.blockchainAnchor.count({ where: { status: "CONFIRMED" } }),
+      db.blockchainAnchor.count({
+        where: { status: { in: ["PENDING", "SUBMITTED"] } },
+      }),
+      db.blockchainAnchor.count({ where: { status: "FAILED" } }),
+      db.integrityVerificationFinding.count({
+        where: { status: { in: ["OPEN", "ACKNOWLEDGED"] } },
+      }),
+      db.integrityVerificationRun.findFirst({
+        orderBy: { startedAt: "desc" },
+        where: { scope: "FULL" },
+      }),
+      db.integrityVerificationRun.findFirst({
+        where: { scope: "HASH_CHAIN" },
+        orderBy: { completedAt: "desc" },
+      }),
+    ]);
     res.json({
-      data: { events, confirmed, pending, failed, alerts, latestRun },
+      data: {
+        events,
+        confirmed,
+        pending,
+        failed,
+        alerts,
+        latestRun,
+        latestChainRun,
+      },
     });
   }),
 );
@@ -74,44 +188,7 @@ audit.get(
   "/",
   wrap(async (req, res) => {
     const { page, limit } = pageSchema.parse(req.query);
-    let where = filters(req.query);
-    const integrity = z
-      .enum([
-        "VERIFIED",
-        "HASH_MISMATCH",
-        "MISSING_BLOCKCHAIN_ANCHOR",
-        "PENDING_CONFIRMATION",
-        "MISSING_OFF_CHAIN_RECORD",
-        "VERIFICATION_ERROR",
-      ])
-      .optional()
-      .parse(req.query.integrity);
-    if (integrity) {
-      const runs = await db.integrityVerificationRun.findMany({
-        where: { completedAt: { not: null } },
-        orderBy: { startedAt: "desc" },
-        take: 100,
-      });
-      const latest = new Map<string, string>();
-      for (const run of runs)
-        for (const r of (run.results ?? []) as {
-          eventId: string;
-          result: string;
-        }[])
-          if (!latest.has(r.eventId)) latest.set(r.eventId, r.result);
-      where = {
-        AND: [
-          where,
-          {
-            id: {
-              in: [...latest]
-                .filter(([, v]) => v === integrity)
-                .map(([k]) => k),
-            },
-          },
-        ],
-      };
-    }
+    const where = await auditWhere(req.query);
     const sort = z
       .enum(["newest", "oldest"])
       .default("newest")
@@ -125,19 +202,9 @@ audit.get(
       }),
       db.auditEvent.count({ where }),
     ]);
-    const recentRuns = await db.integrityVerificationRun.findMany({
-      where: { completedAt: { not: null } },
-      orderBy: { startedAt: "desc" },
-      take: 100,
-    });
-    const verification = new Map<string, string>();
-    for (const run of recentRuns)
-      for (const result of (run.results ?? []) as {
-        eventId: string;
-        result: string;
-      }[])
-        if (!verification.has(result.eventId))
-          verification.set(result.eventId, result.result);
+    const verification = new Map(
+      (await checks(events.map((e) => e.id))).map((r) => [r.eventId, r.result]),
+    );
     const anchors = await db.blockchainAnchor.findMany({
       where: { eventId: { in: events.map((e) => e.id) } },
     });
@@ -146,7 +213,7 @@ audit.get(
       orderBy: { detectedAt: "desc" },
     });
     res.json({
-      data: events.map((e) => ({
+      data: (await presentEvents(events)).map((e) => ({
         ...e,
         integrity: verification.get(e.id) ?? "NOT_CHECKED",
         anchor: anchors.find((a) => a.eventId === e.id) ?? null,
@@ -157,6 +224,13 @@ audit.get(
   }),
 );
 audit.post(
+  "/verify-chain",
+  permit("audit:verify"),
+  wrap(async (req, res) => {
+    res.json({ data: await verifyLinks(req.user!, req.requestId) });
+  }),
+);
+audit.post(
   "/verify",
   permit("audit:verify"),
   wrap(async (req, res) => {
@@ -164,7 +238,15 @@ audit.post(
       .object({ ids: z.array(z.string().uuid()).min(1).max(100).optional() })
       .strict()
       .parse(req.body);
-    res.json({ data: await verifyBatch(req.user, ids) });
+    res.json({
+      data: await verifyBatch(
+        req.user,
+        ids,
+        undefined,
+        undefined,
+        req.requestId,
+      ),
+    });
   }),
 );
 audit.get(
@@ -173,7 +255,7 @@ audit.get(
   wrap(async (req, res) => {
     const format = z.enum(["csv", "pdf"]).parse(req.params.format);
     const events = await db.auditEvent.findMany({
-      where: filters(req.query),
+      where: await auditWhere(req.query),
       orderBy: { timestamp: "desc" },
       take: 5000,
     });
@@ -244,6 +326,19 @@ audit.get(
   }),
 );
 audit.get(
+  "/runs/:id",
+  wrap(async (req, res) => {
+    const run = await db.integrityVerificationRun.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!run) throw new HttpError(404, "Verification run not found");
+    const people = await identities([run.requestedBy]);
+    res.json({
+      data: { ...run, requester: people.get(run.requestedBy ?? "") ?? null },
+    });
+  }),
+);
+audit.get(
   "/:id",
   wrap(async (req, res) => {
     const event = await db.auditEvent.findUnique({
@@ -265,28 +360,22 @@ audit.get(
         orderBy: { detectedAt: "desc" },
       }),
     ]);
-    const runs = await db.integrityVerificationRun.findMany({
-      where: { completedAt: { not: null } },
-      orderBy: { startedAt: "desc" },
-      take: 100,
-    });
-    const verificationHistory = runs.flatMap((run) =>
-      (
-        (run.results ?? []) as {
-          eventId: string;
-          result: string;
-          detail: string;
-        }[]
-      )
-        .filter((result) => result.eventId === event.id)
-        .map((result) => ({
-          ...result,
-          runId: run.id,
-          checkedAt: run.completedAt,
-        })),
-    );
+    const verificationHistory = await checks([event.id], false);
     res.json({
-      data: { ...event, anchor, commitment, findings, verificationHistory },
+      data: {
+        ...(await presentEvents([event]))[0],
+        anchor,
+        commitment,
+        findings,
+        verificationHistory,
+        network: {
+          designation: env.CHAIN_ID === 31337 ? "Local" : "Configured network",
+          name:
+            env.CHAIN_ID === 31337 ? "Local Ethereum" : "Ethereum-compatible",
+          chainId: env.CHAIN_ID,
+          contractAddress: env.CONTRACT_ADDRESS,
+        },
+      },
     });
   }),
 );
@@ -300,7 +389,43 @@ findings.get(
       .enum(["OPEN", "ACKNOWLEDGED", "CLOSED", "FALSE_ALARM"])
       .optional()
       .parse(req.query.status);
-    const where = status ? { status } : {};
+    const input = z
+      .object({
+        q: z.string().max(100).optional(),
+        findingId: z.string().uuid().optional(),
+        result: z.string().max(80).optional(),
+      })
+      .parse(req.query);
+    const where = {
+      ...(status ? { status } : {}),
+      ...(input.findingId ? { id: input.findingId } : {}),
+      ...(input.result ? { result: input.result } : {}),
+      ...(input.q
+        ? {
+            OR: [
+              { eventId: { contains: input.q, mode: "insensitive" as const } },
+              { detail: { contains: input.q, mode: "insensitive" as const } },
+              {
+                result: {
+                  in: Object.entries(findingLabels)
+                    .filter(([k, v]) =>
+                      (k + " " + v)
+                        .toLowerCase()
+                        .includes(input.q!.toLowerCase()),
+                    )
+                    .map(([k]) => k),
+                },
+              },
+              {
+                result: {
+                  contains: input.q.replaceAll(" ", "_"),
+                  mode: "insensitive" as const,
+                },
+              },
+            ],
+          }
+        : {}),
+    };
     const [data, total] = await Promise.all([
       db.integrityVerificationFinding.findMany({
         where,
@@ -310,7 +435,32 @@ findings.get(
       }),
       db.integrityVerificationFinding.count({ where }),
     ]);
-    res.json({ data, pagination: { page, limit, total } });
+    const people = await identities(
+      data.flatMap((f) =>
+        (Array.isArray(f.notes) ? f.notes : []).map((n: any) => n?.actorId),
+      ),
+    );
+    const latestChecks = new Map(
+      (await checks(data.map((f) => f.eventId))).map((c) => [c.eventId, c]),
+    );
+    const enriched = await Promise.all(
+      data.map(async (f) => {
+        const latest = latestChecks.get(f.eventId) ?? null;
+        const event = await db.auditEvent.findUnique({
+          where: { id: f.eventId },
+        });
+        return {
+          ...f,
+          event: event ? (await presentEvents([event]))[0] : null,
+          latestCheck: latest,
+          notes: (Array.isArray(f.notes) ? f.notes : []).map((n: any) => ({
+            ...n,
+            reviewer: people.get(n.actorId) ?? null,
+          })),
+        };
+      }),
+    );
+    res.json({ data: enriched, pagination: { page, limit, total } });
   }),
 );
 findings.patch(
@@ -324,6 +474,11 @@ findings.patch(
       })
       .strict()
       .parse(req.body);
+    if (req.user!.role !== "AUDITOR" && input.status !== "ACKNOWLEDGED")
+      throw new HttpError(
+        403,
+        "Only auditors may close integrity investigations",
+      );
     const result = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(724021)`;
       const f = await tx.integrityVerificationFinding.findUnique({
@@ -341,6 +496,7 @@ findings.patch(
             ...notes,
             {
               actorId: req.user!.id,
+              actorRole: req.user!.role,
               timestamp: new Date().toISOString(),
               text: input.note,
               status: input.status,
@@ -354,10 +510,34 @@ findings.patch(
         resourceType: "Finding",
         resourceId: f.id,
         requestId: req.requestId,
-        metadata: { status: input.status },
+        metadata: {
+          oldStatus: f.status,
+          status: input.status,
+          changeVersion: 1,
+        },
       });
       return updated;
     });
     res.json({ data: result });
+  }),
+);
+
+findings.post(
+  "/:id/recheck",
+  permit("audit:verify"),
+  wrap(async (req, res) => {
+    const finding = await db.integrityVerificationFinding.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!finding) throw new HttpError(404, "Finding not found");
+    res.json({
+      data: await verifyBatch(
+        req.user,
+        finding.eventId === "infrastructure" ? undefined : [finding.eventId],
+        undefined,
+        undefined,
+        req.requestId,
+      ),
+    });
   }),
 );

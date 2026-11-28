@@ -4,13 +4,13 @@ export default defineConfig({
   workers: 1,
   timeout: 60000,
   use: {
-    baseURL: "http://localhost:5173",
+    baseURL: process.env.CHAINMED_E2E_URL ?? "http://localhost:5173",
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
   reporter: [
     ["list"],
     ["html", { open: "never" }],
-    ["json", { outputFile: "docs/testing/playwright-results.json" }],
+    ["json", { outputFile: ".local/testing/playwright-results.json" }],
   ],
 });

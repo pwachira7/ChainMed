@@ -4,6 +4,8 @@ export type User = {
   email: string;
   role: "ADMIN" | "STAFF" | "AUDITOR" | "CITIZEN";
   active: boolean;
+  avatarUrl?:string|null;
+  lastLoginAt?:string|null;
 };
 let token: string | undefined;
 let refreshPromise: Promise<User | null> | null = null;

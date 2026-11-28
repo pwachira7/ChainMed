@@ -84,9 +84,11 @@ export async function verifyBatch(
   actor?: Actor,
   ids?: string[],
   reader?: ChainReader,
+  process?: string,
+  requestId?: string,
 ) {
   const run = await db.integrityVerificationRun.create({
-    data: { requestedBy: actor?.id },
+    data: { requestedBy: actor?.id, scope: ids ? "SELECTED" : "FULL", process },
   });
   let results: Awaited<ReturnType<typeof verifyEvent>>[] = [];
   try {
@@ -157,11 +159,14 @@ export async function verifyBatch(
     });
     await capture(tx, {
       actor,
+      process,
+      requestId,
       action: "INTEGRITY_VERIFICATION",
       resourceType: "VerificationRun",
       resourceId: run.id,
       metadata: {
-        checked: results.length,
+        scope: ids ? "SELECTED" : "FULL",
+        checked: results.filter((r) => r.eventId !== "infrastructure").length,
         issues: results.filter(
           (r) => !["VERIFIED", "PENDING_CONFIRMATION"].includes(r.result),
         ).length,

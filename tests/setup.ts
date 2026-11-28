@@ -5,7 +5,12 @@ import { randomUUID } from "node:crypto";
 import { ContractFactory, JsonRpcProvider, Wallet } from "ethers";
 export default async function setup() {
   dotenv.config();
+  if (process.env.RPC_URL !== "http://127.0.0.1:28545")
+    throw new Error(
+      "Tests require an isolated test blockchain at 127.0.0.1:28545; use sh scripts/test-local.sh",
+    );
   const url = new URL(process.env.DATABASE_URL!);
+  if (!["127.0.0.1", "localhost"].includes(url.hostname)) throw new Error("Tests require a local disposable database");
   const schema = "chainmed_test_" + randomUUID().replaceAll("-", "");
   url.searchParams.set("schema", schema);
   const result = spawnSync(

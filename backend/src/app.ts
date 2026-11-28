@@ -1,18 +1,13 @@
+import { search } from "./routes/search.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import rateLimit from "express-rate-limit";
 import { randomUUID } from "node:crypto";
-import { createRequire } from "node:module";
 import { ZodError } from "zod";
-import type { Prisma as PrismaTypes } from "@prisma/client";
-const require = createRequire(import.meta.url);
-const { Prisma } = require("@prisma/client") as {
-  Prisma: typeof PrismaTypes;
-};
+import { Prisma } from "@prisma/client";
 import pino from "pino";
-import path from "node:path";
 import swaggerUi from "swagger-ui-express";
 import { env } from "./config/index.js";
 import { db } from "./config/db.js";
@@ -28,6 +23,7 @@ export const app = express();
 app.disable("x-powered-by");
 app.use(helmet());
 app.use(cors({ origin: env.WEB_ORIGIN, credentials: true }));
+app.use("/api/auth/photo",express.json({limit:"3mb"}));
 app.use(express.json({ limit: "64kb" }));
 app.use(cookieParser());
 app.use((req, res, next) => {
@@ -57,6 +53,7 @@ app.get("/api/openapi.json", (_req, res) => {
   res.json(openapi);
 });
 app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(openapi));
+app.use("/api/search", search);
 app.use("/api/auth", auth);
 app.use("/api/incidents", incidents);
 app.use("/api/audit", audit);
@@ -64,14 +61,6 @@ app.use("/api/findings", findings);
 app.use("/api/users", users);
 app.use("/api/staff", staff);
 app.use("/api/notifications", notifications);
-if (env.NODE_ENV === "production") {
-  const frontendPath = path.resolve(process.cwd(), "frontend", "dist");
-  app.use(express.static(frontendPath));
-  app.get("*", (req, res, next) => {
-    if (req.path.startsWith("/api/")) return next();
-    res.sendFile(path.join(frontendPath, "index.html"));
-  });
-}
 app.use((_req, _res, next) => next(new HttpError(404, "Endpoint not found")));
 app.use(
   async (

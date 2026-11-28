@@ -455,7 +455,7 @@ describe.sequential("real PostgreSQL API and local Ethereum workflow", () => {
         await api
           .patch("/api/users/" + ids.ADMIN)
           .set(auth("ADMIN"))
-          .send({ role: "CITIZEN" })
+          .send({ role: "CITIZEN", reason:"Isolated test access change" })
       ).status,
     ).toBe(400);
     expect(
@@ -463,7 +463,7 @@ describe.sequential("real PostgreSQL API and local Ethereum workflow", () => {
         await api
           .patch("/api/users/" + ids.STAFF)
           .set(auth("ADMIN"))
-          .send({ role: "CITIZEN" })
+          .send({ role: "CITIZEN", reason:"Isolated test access change" })
       ).status,
     ).toBe(409);
     expect(
@@ -479,7 +479,7 @@ describe.sequential("real PostgreSQL API and local Ethereum workflow", () => {
         await api
           .patch("/api/users/" + ids.AUDITOR)
           .set(auth("ADMIN"))
-          .send({ role: "CITIZEN" })
+          .send({ role: "CITIZEN", reason:"Isolated test access change" })
       ).status,
     ).toBe(200);
     expect((await api.get("/api/audit").set(auth("AUDITOR"))).status).toBe(401);

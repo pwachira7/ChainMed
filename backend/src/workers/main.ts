@@ -23,7 +23,7 @@ while (!stopping) {
   }
   if (Date.now() - lastVerify > env.VERIFY_INTERVAL_MS) {
     try {
-      await verifyBatch();
+      await verifyBatch(undefined, undefined, undefined, "Scheduled integrity verifier");
     } catch (error) {
       log.error(
         { error: (error as Error).message },

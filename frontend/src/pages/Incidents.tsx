@@ -1,3 +1,9 @@
+import {
+  SearchFilters,
+  useFilters,
+  options,
+} from "../components/SearchFilters";
+import { Avatar } from "../components/ui";
 import React from "react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -12,19 +18,8 @@ import { post } from "../services/api";
 import { human, date } from "../utils/format";
 
 export function IncidentList() {
-  const [page, setPage] = useState(1);
-  const [q, setQ] = useState("");
-  const [status, setStatus] = useState("");
-  const [sort, setSort] = useState("newest");
-  const { data, error, loading } = useData(
-    "/incidents?" +
-      new URLSearchParams({
-        page: String(page),
-        q,
-        sort,
-        ...(status ? { status } : {}),
-      }),
-  );
+  const f = useFilters();
+  const { data, error, loading } = useData("/incidents" + f.query);
   const { user } = useAuth();
   return (
     <>
@@ -39,48 +34,33 @@ export function IncidentList() {
         )}
       </Heading>
       <section className="panel">
-        <div className="filters">
-          <label className="search">
-            <Search size={18} />
-            <input
-              aria-label="Search incidents"
-              placeholder="Search reference, category or location…"
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setPage(1);
-              }}
-            />
-          </label>
-          <select
-            aria-label="Filter status"
-            value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="">All statuses</option>
-            {[
-              "SUBMITTED",
-              "UNDER_REVIEW",
-              "ASSIGNED",
-              "IN_PROGRESS",
-              "RESOLVED",
-              "CLOSED",
-            ].map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-          <select
-            aria-label="Sort incidents"
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-          >
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-          </select>
-        </div>
+        <SearchFilters
+          context="incidents"
+          f={f}
+          choices={{
+            status: {
+              label: "Status",
+              options: options([
+                "SUBMITTED",
+                "UNDER_REVIEW",
+                "ASSIGNED",
+                "IN_PROGRESS",
+                "RESOLVED",
+                "CLOSED",
+              ]),
+            },
+            sort: {
+              label: "Sort order",
+              options: [
+                { value: "newest", label: "Newest first" },
+                { value: "oldest", label: "Oldest first" },
+              ],
+            },
+          }}
+        />
+        <p className="scroll-hint">
+          Scroll horizontally to see all incident columns.
+        </p>
         <ErrorBox error={error} />
         <div className="table-wrap">
           <table>
@@ -110,7 +90,10 @@ export function IncidentList() {
                   <td>
                     <Badge value={i.status} />
                   </td>
-                  <td>{i.assignee?.name ?? "Unassigned"}</td>
+                  <td>
+                    <Avatar user={i.assignee} />
+                    {i.assignee?.name ?? "Unassigned"}
+                  </td>
                   <td>{date(i.createdAt)}</td>
                 </tr>
               ))}
@@ -125,8 +108,8 @@ export function IncidentList() {
           </p>
         )}
         <Pager
-          page={page}
-          setPage={setPage}
+          page={f.page}
+          setPage={f.setPage}
           total={data?.pagination.total ?? 0}
         />
       </section>
@@ -141,6 +124,7 @@ export function NewIncident() {
   const navigate = useNavigate();
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     const f = new FormData(e.currentTarget);
     try {
@@ -158,16 +142,23 @@ export function NewIncident() {
     <>
       <Heading
         title="Report a care incident"
-        description="Share the details needed to coordinate a response."
+        description="Choose a priority. Care staff may adjust it after reviewing your report."
       />
+      <p className="notice">
+        This research platform does not dispatch emergency services. Use your
+        established local emergency channel for immediate danger.
+      </p>
       <div className="form-layout">
         <section className="panel">
           <ErrorBox error={error} />
           <form onSubmit={submit}>
             <div className="form-grid">
               <label>
-                Category
-                <select name="category" required>
+                Category (required)
+                <select name="category" required defaultValue="">
+                  <option value="" disabled>
+                    Select category
+                  </option>
                   {[
                     "Medical emergency",
                     "Safety concern",
@@ -175,21 +166,25 @@ export function NewIncident() {
                     "Welfare check",
                     "Other",
                   ].map((s) => (
-                    <option key={s}>{s}</option>
+                    <option key={s} value={s}>
+                      {human(s)}
+                    </option>
                   ))}
                 </select>
               </label>
               <label>
-                Urgency
+                Priority
                 <select name="urgency" defaultValue="MEDIUM">
                   {["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((s) => (
-                    <option key={s}>{s}</option>
+                    <option key={s} value={s}>
+                      {human(s)}
+                    </option>
                   ))}
                 </select>
               </label>
             </div>
             <label>
-              General location
+              General location (required)
               <input
                 name="location"
                 minLength={3}
@@ -199,7 +194,7 @@ export function NewIncident() {
               />
             </label>
             <label>
-              What happened?
+              What happened? (required)
               <textarea
                 name="description"
                 minLength={10}
@@ -210,7 +205,8 @@ export function NewIncident() {
               />
             </label>
             <label>
-              Contact details (optional)
+              Contact details (optional — leaving this empty may prevent
+              follow-up)
               <input name="contact" maxLength={100} />
             </label>
             <div className="actions">
@@ -252,18 +248,29 @@ export function IncidentDetail() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const i = data?.data;
+  const [reopenReason, setReopenReason] = useState("");
+  const [noteKey, setNoteKey] = useState(() => crypto.randomUUID());
   async function change(
     body: unknown,
     path = "/incidents/" + id,
     method = "PATCH",
   ) {
+    if (busy) return;
     setBusy(true);
     setMessage("");
     try {
-      await post(path, body, method);
+      await post(
+        path,
+        body,
+        method,
+        method === "POST" ? { "Idempotency-Key": noteKey } : {},
+      );
+      if (method === "POST") setNoteKey(crypto.randomUUID());
       await reload();
+      return true;
     } catch (e) {
       setMessage((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -299,14 +306,17 @@ export function IncidentDetail() {
               <dl className="details">
                 <dt>General location</dt>
                 <dd>{i.location}</dd>
-                <dt>Urgency</dt>
+                <dt>Priority</dt>
                 <dd>
                   <Badge value={i.urgency} />
                 </dd>
                 <dt>Contact</dt>
                 <dd>{i.contact || "Not provided"}</dd>
                 <dt>Assigned to</dt>
-                <dd>{i.assignee?.name ?? "Unassigned"}</dd>
+                <dd>
+                  <Avatar user={i.assignee} />
+                  {i.assignee?.name ?? "Unassigned"}
+                </dd>
                 <dt>Submitted</dt>
                 <dd>{date(i.createdAt)}</dd>
               </dl>
@@ -316,7 +326,12 @@ export function IncidentDetail() {
                 <h2>Operational notes</h2>
                 {i.notes.map((n: any) => (
                   <div className="note" key={n.id}>
+                    <Avatar user={n.author} />
                     <strong>{n.author.name}</strong>
+                    <small>
+                      Current profile · {human(n.author.role)} (current role) ·
+                      User {n.authorId}
+                    </small>
                     <small>{date(n.createdAt)}</small>
                     <p>{n.text}</p>
                   </div>
@@ -329,7 +344,9 @@ export function IncidentDetail() {
                       { text: new FormData(form).get("text") },
                       "/incidents/" + id + "/notes",
                       "POST",
-                    ).then(() => form.reset());
+                    ).then((ok) => {
+                      if (ok) form.reset();
+                    });
                   }}
                 >
                   <label>
@@ -352,19 +369,43 @@ export function IncidentDetail() {
             {["ADMIN", "STAFF"].includes(user!.role) && (
               <section className="panel">
                 <h2>Coordinate response</h2>
+                {i.status === "RESOLVED" && (
+                  <label>
+                    Reason for reopening (at least 10 characters)
+                    <textarea
+                      value={reopenReason}
+                      onChange={(e) => setReopenReason(e.target.value)}
+                      minLength={10}
+                      maxLength={500}
+                    />
+                  </label>
+                )}
                 <div className="stack">
-                  {transition[i.status]?.map((s) => (
-                    <button
-                      disabled={busy}
-                      className="primary"
-                      key={s}
-                      onClick={() =>
-                        void change({ version: i.version, status: s })
-                      }
-                    >
-                      Move to {human(s)} <ArrowRight size={16} />
-                    </button>
-                  ))}
+                  {transition[i.status]
+                    ?.filter((s) => !(s === "ASSIGNED" && !i.assigneeId))
+                    .map((s) => (
+                      <button
+                        disabled={
+                          busy ||
+                          (i.status === "RESOLVED" &&
+                            s === "IN_PROGRESS" &&
+                            reopenReason.trim().length < 10)
+                        }
+                        className="primary"
+                        key={s}
+                        onClick={() =>
+                          void change({
+                            version: i.version,
+                            status: s,
+                            ...(i.status === "RESOLVED" && s === "IN_PROGRESS"
+                              ? { reason: reopenReason }
+                              : {}),
+                          })
+                        }
+                      >
+                        Move to {human(s)} <ArrowRight size={16} />
+                      </button>
+                    ))}
                 </div>
                 {user!.role === "ADMIN" &&
                   ["UNDER_REVIEW", "ASSIGNED", "IN_PROGRESS"].includes(
@@ -414,7 +455,9 @@ export function IncidentDetail() {
                     Priority
                     <select name="urgency" defaultValue={i.urgency}>
                       {["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((s) => (
-                        <option key={s}>{s}</option>
+                        <option key={s} value={s}>
+                          {human(s)}
+                        </option>
                       ))}
                     </select>
                   </label>
@@ -424,12 +467,29 @@ export function IncidentDetail() {
             )}
             <section className="panel mt">
               <h2>Incident timeline</h2>
+              {i.assignments?.map((a: any) => (
+                <div className="note" key={a.id}>
+                  <strong>{a.actor?.name ?? "Account unavailable"}</strong>{" "}
+                  assigned {a.staff?.name ?? a.staffId}
+                  <small>
+                    {date(a.createdAt)} · User {a.assignedBy} ·{" "}
+                    {a.actorRole ? human(a.actorRole) : "Role not recorded"}
+                  </small>
+                </div>
+              ))}
               <div className="timeline">
                 {i.history.map((h: any) => (
                   <div key={h.id}>
                     <span />
                     <strong>{human(h.toStatus)}</strong>
                     <small>{date(h.createdAt)}</small>
+                    <p>
+                      {h.actor?.name ?? "Account unavailable"} ·{" "}
+                      {h.actorRole ? human(h.actorRole) : "Role not recorded"} ·
+                      Current profile name
+                    </p>
+                    <small>User {h.actorId}</small>
+                    {h.reason && <p>Reason: {h.reason}</p>}
                   </div>
                 ))}
               </div>

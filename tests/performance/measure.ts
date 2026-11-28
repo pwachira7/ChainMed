@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 dotenv.config();
 process.env.NODE_ENV = "test";
 const url = new URL(process.env.DATABASE_URL!);
+if (!["127.0.0.1", "localhost"].includes(url.hostname) || process.env.RPC_URL !== "http://127.0.0.1:28545") throw new Error("Benchmark requires isolated local test services");
 url.searchParams.set(
   "schema",
   JSON.parse(fs.readFileSync(".local/test-deployment.json", "utf8")).schema,
@@ -104,7 +105,7 @@ for (let i = 0; i < 20; i++)
     }),
   );
 fs.writeFileSync(
-  "docs/testing/performance-results.json",
+  ".local/testing/performance-results.json",
   JSON.stringify(
     {
       measuredAt: new Date().toISOString(),
@@ -121,6 +122,6 @@ fs.writeFileSync(
   ),
 );
 console.log(
-  "Actual performance measurements saved to docs/testing/performance-results.json",
+  "Actual performance measurements saved to .local/testing/performance-results.json",
 );
 await db.$disconnect();

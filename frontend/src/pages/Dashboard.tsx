@@ -1,3 +1,4 @@
+import { RunSummary } from "./Audit";
 import React from "react";
 import { Link } from "react-router-dom";
 import {
@@ -23,7 +24,11 @@ export function Dashboard() {
   const { user } = useAuth();
   const isAudit = ["ADMIN", "AUDITOR"].includes(user!.role);
   const { data, error, loading } = useData(
-    isAudit ? "/audit/summary" : "/incidents?limit=100",
+    isAudit
+      ? "/audit/summary"
+      : user!.role === "STAFF"
+        ? "/incidents/summary"
+        : "/incidents?limit=100",
   );
   const recent = useData(
     user!.role === "AUDITOR" ? "/findings?limit=5" : "/incidents?limit=5",
@@ -55,30 +60,57 @@ export function Dashboard() {
           sub: "Awaiting investigation",
         },
       ]
-    : [
-        {
-          label: "Your reports",
-          value: data?.pagination.total,
-          icon: ClipboardList,
-          sub: "All submitted care needs",
-        },
-        {
-          label: "Active incidents",
-          value: data?.data.filter(
-            (i: any) => !["CLOSED", "RESOLVED"].includes(i.status),
-          ).length,
-          icon: Activity,
-          sub: "In your latest 100 reports",
-        },
-        {
-          label: "Resolved",
-          value: data?.data.filter((i: any) =>
-            ["CLOSED", "RESOLVED"].includes(i.status),
-          ).length,
-          icon: CheckCircle2,
-          sub: "In your latest 100 reports",
-        },
-      ];
+    : user!.role === "STAFF"
+      ? [
+          {
+            label: "Assigned to me",
+            value: data?.data.assigned,
+            icon: ClipboardList,
+            sub: "All assigned incidents",
+          },
+          {
+            label: "In progress",
+            value: data?.data.inProgress,
+            icon: Activity,
+            sub: "Currently being handled",
+          },
+          {
+            label: "Awaiting action",
+            value: data?.data.awaiting,
+            icon: RefreshCw,
+            sub: "Submitted, under review or assigned",
+          },
+          {
+            label: "Recently resolved",
+            value: data?.data.resolved,
+            icon: CheckCircle2,
+            sub: "Resolved/closed and updated in the last 7 days",
+          },
+        ]
+      : [
+          {
+            label: "Your reports",
+            value: data?.pagination.total,
+            icon: ClipboardList,
+            sub: "All submitted care needs",
+          },
+          {
+            label: "Active incidents",
+            value: data?.data.filter(
+              (i: any) => !["CLOSED", "RESOLVED"].includes(i.status),
+            ).length,
+            icon: Activity,
+            sub: "In your latest 100 reports",
+          },
+          {
+            label: "Resolved",
+            value: data?.data.filter((i: any) =>
+              ["CLOSED", "RESOLVED"].includes(i.status),
+            ).length,
+            icon: CheckCircle2,
+            sub: "In your latest 100 reports",
+          },
+        ];
   return (
     <>
       <Heading
@@ -112,7 +144,9 @@ export function Dashboard() {
           <p>
             {isAudit
               ? "Follow every action from operational record to blockchain commitment. Identify concerns and keep investigations moving."
-              : "Report care needs, follow progress, and keep your community connected to the right support."}
+              : user!.role === "STAFF"
+                ? "Review your assigned work, record care updates and move incidents toward resolution."
+                : "Report care needs, follow progress, and keep your community connected to the right support."}
           </p>
           <Link to={isAudit ? "/audit" : "/incidents"}>
             {isAudit ? "Explore the audit trail" : "View care incidents"}{" "}
@@ -145,6 +179,12 @@ export function Dashboard() {
           </div>
         ))}
       </div>
+      {isAudit && <RunSummary />}
+      {user!.role === "STAFF" && (
+        <p>
+          <Link to="/incidents">Open my assigned work</Link>
+        </p>
+      )}
       <div className="dashboard-grid">
         <section className="panel">
           <div className="panel-title">

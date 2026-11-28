@@ -33,6 +33,8 @@ model User {
   role Role @default(CITIZEN)
   active Boolean @default(true)
   createdAt DateTime @default(now())
+  avatarKey String?
+  lastLoginAt DateTime?
   sessions Session[]
   resets PasswordReset[]
   incidents Incident[] @relation("Reporter")
@@ -85,6 +87,8 @@ model IncidentAssignment {
   incidentId String
   incident Incident @relation(fields: [incidentId], references: [id])
   staffId String
+  previousStaffId String?
+  actorRole String?
   assignedBy String
   createdAt DateTime @default(now())
 }
@@ -92,6 +96,8 @@ model IncidentStatusHistory {
   id String @id @default(uuid())
   incidentId String
   incident Incident @relation(fields: [incidentId], references: [id])
+  actorRole String?
+  reason String?
   fromStatus String?
   toStatus String
   actorId String
@@ -141,6 +147,8 @@ model BlockchainAnchor {
 model IntegrityVerificationRun {
   id String @id @default(uuid())
   requestedBy String?
+  scope String @default("UNKNOWN")
+  process String?
   startedAt DateTime @default(now())
   completedAt DateTime?
   results Json?

@@ -1,3 +1,5 @@
+import { PasswordInput } from "../components/ui";
+import { PrivacyNotice } from "./Privacy";
 import React from "react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -95,7 +97,7 @@ export function AuthPage({ register = false }: { register?: boolean }) {
             </label>
             <label>
               Password
-              <input
+              <PasswordInput
                 name="password"
                 type="password"
                 minLength={register ? 12 : 1}
@@ -104,7 +106,11 @@ export function AuthPage({ register = false }: { register?: boolean }) {
                 autoComplete={register ? "new-password" : "current-password"}
               />
             </label>
-            {register && <small>Use at least 12 characters.</small>}
+            {register && (
+              <small>
+                Use at least 12 characters and at most 72 UTF-8 bytes.
+              </small>
+            )}
             <button className="primary" disabled={busy}>
               {busy
                 ? "Please wait…"
@@ -114,6 +120,10 @@ export function AuthPage({ register = false }: { register?: boolean }) {
               <ArrowRight size={17} />
             </button>
           </form>
+          <details>
+            <summary>Privacy notice</summary>
+            <PrivacyNotice />
+          </details>
           <p className="auth-link">
             {register ? "Already registered?" : "New to ChainMed?"}{" "}
             <Link to={register ? "/login" : "/register"}>
@@ -134,47 +144,89 @@ export function AuthPage({ register = false }: { register?: boolean }) {
 export function ResetPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [token, setResetToken] = useState("");
-  async function submit(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    try {
-      const r = token
-        ? await post("/auth/reset-password", {
-            token,
-            newPassword: f.get("password"),
-          })
-        : await post("/auth/forgot-password", { email: f.get("email") });
-      setMessage(
-        token ? "Password changed. You can now sign in." : r.data.message,
-      );
-      if (r.data.developmentResetToken)
-        setResetToken(r.data.developmentResetToken);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
+  const [busy, setBusy] = useState(false);
   return (
     <div className="splash">
       <div className="panel auth-card">
         <Brand />
         <h2>Reset your password</h2>
+        <p>
+          This local app sends no reset email. After requesting a reset, ask the
+          local operator for the private reset token. It expires after 15
+          minutes and works once.
+        </p>
         <ErrorBox error={error} />
         <p role="status">{message}</p>
-        <form onSubmit={submit}>
-          {!token ? (
-            <label>
-              Email
-              <input name="email" type="email" required />
-            </label>
-          ) : (
-            <label>
-              New password
-              <input name="password" type="password" minLength={12} required />
-            </label>
-          )}
-          <button className="primary">
-            {token ? "Set new password" : "Request reset"}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (busy) return;
+            setBusy(true);
+            try {
+              const r = await post("/auth/forgot-password", {
+                email: new FormData(e.currentTarget).get("email"),
+              });
+              setMessage(r.data.message);
+            } catch (e) {
+              setError((e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <label>
+            Email address
+            <input name="email" type="email" required />
+          </label>
+          <button className="primary" disabled={busy}>
+            Request reset
+          </button>
+        </form>
+        <h3>Use a token supplied by the local operator</h3>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (busy) return;
+            setBusy(true);
+            const f = new FormData(e.currentTarget);
+            try {
+              await post("/auth/reset-password", {
+                token: f.get("token"),
+                newPassword: f.get("password"),
+              });
+              setMessage("Password changed. Sign in again.");
+            } catch (e) {
+              setError((e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <label>
+            Reset token
+            <input
+              name="token"
+              required
+              minLength={64}
+              maxLength={64}
+              autoComplete="off"
+            />
+          </label>
+          <label>
+            New password
+            <PasswordInput
+              name="password"
+              minLength={12}
+              maxLength={128}
+              required
+              autoComplete="new-password"
+            />
+          </label>
+          <small>
+            Password policy: at least 12 characters and at most 72 UTF-8 bytes.
+          </small>
+          <button className="primary" disabled={busy}>
+            Set new password
           </button>
         </form>
         <Link to="/login">Back to sign in</Link>

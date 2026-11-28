@@ -16,13 +16,13 @@ try {
     .fill(process.env.SEED_PASSWORD);
   await page.getByRole("button", { name: "Sign in securely" }).click();
   await page.getByRole("heading", { name: /^Welcome back,/ }).waitFor();
-  fs.mkdirSync("docs/screenshots", { recursive: true });
+  fs.mkdirSync(".local/screenshots", { recursive: true });
   await page
     .getByRole("link", { name: "Integrity findings", exact: true })
     .click();
   await page.locator(".finding-list .panel, section.empty").first().waitFor();
   await page.screenshot({
-    path: "docs/screenshots/integrity-findings.png",
+    path: ".local/screenshots/integrity-findings.png",
     fullPage: true,
   });
   await page
@@ -31,7 +31,7 @@ try {
     .click();
   await page.locator(".panel .activity-row, .panel .empty").first().waitFor();
   await page.screenshot({
-    path: "docs/screenshots/notifications.png",
+    path: ".local/screenshots/notifications.png",
     fullPage: true,
   });
   console.log("Captured actual findings and notifications screens.");

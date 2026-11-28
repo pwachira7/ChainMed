@@ -12,3 +12,16 @@ coverage/
 *.log
 .local/
 output/
+
+# Local research material and generated evidence
+.DS_Store
+report-output/
+report-work/
+docs/
+ChainMed-Screenshots/
+*.docx
+*.pdf
+*.zip
+*.sql.gz
+*.dump
+*.bak

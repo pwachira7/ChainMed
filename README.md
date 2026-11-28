@@ -1,118 +1,114 @@
 # ChainMed
 
-Blockchain-Based Secure Audit Logging and Access Control for Care Operations Management.
+ChainMed is a locally deployed research prototype for securing and verifying audit logs using role-based access control and blockchain commitments. Synthetic care-incident coordination provides the application context. It is not a public production or clinical service.
 
-ChainMed connects fictional emergency reporting, care staff coordination, transactional audit capture, Ethereum commitments, integrity verification and investigation feedback. PostgreSQL stores operations and evidence; the chain stores only opaque event UUIDs and SHA-256 commitments.
+## Architecture and prerequisites
 
-## Run locally
+Use Node.js 22 LTS (`nvm use`), npm, and a supported local PostgreSQL server or the npm-provided native PostgreSQL development launcher. React/TypeScript/Vite supplies the browser interface; Express/Prisma/PostgreSQL stores operations, sessions, audit events and anchoring tasks; Solidity and ethers provide an Ethereum-compatible commitment registry. Ganache 7.9.2 provides persistent local chain state. All services should bind to loopback.
 
-Use **Node.js 22 LTS** (`nvm use`), npm, and either Docker Compose or the bundled development PostgreSQL launcher. Node 25 was available during development and generated a Hardhat support warning; use Node 22 for reproducible installations.
+Directories: `frontend/`, `backend/`, `backend/prisma/migrations/`, `blockchain/contracts/`, `scripts/`, `tests/`. Research reports, screenshots, experiment outputs, private configuration, database data and chain state are intentionally excluded. No licence grant is currently supplied; ask the author before redistribution beyond review.
+
+## Fresh installation only
+
+Run from the repository root in a NEW directory. Do not run migrations, seeding or contract deployment against retained presentation data.
 
 ```sh
+nvm use
 npm ci
 npm run setup:env
 npm run db:generate
 ```
 
-`setup:env` creates a private, gitignored `.env` with random development secrets. Review it locally. Keep `DATABASE_URL` and `POSTGRES_PASSWORD` consistent when changing either. Do not commit this file.
+The setup command creates `.env` with random development credentials and leaves an existing file intact. Set `DATABASE_URL` to a local disposable database, e.g. port 5432, and retain its generated password. `POSTGRES_PASSWORD` must agree for Docker. Set `NODE_ENV=development`, `PORT=4000`, `WEB_ORIGIN=http://localhost:5173`, `RPC_URL=http://127.0.0.1:8545`, `CHAIN_ID=31337`. Never commit `.env`. `SEED_PASSWORD` is the locally generated demo password. The template also documents worker intervals and optional fixture controls.
 
-Start PostgreSQL in its own terminal:
+Start PostgreSQL in terminal 1:
 
 ```sh
-# Option A: Docker
- docker compose up -d postgres
-# Option B: development-only, native PostgreSQL bundled by npm
- npm run db:local
+npm run db:local
+# Alternative, instead of the native launcher:
+# docker compose up -d postgres
 ```
 
-Then migrate and seed:
+The native launcher retains its cluster at `.local/postgres`. Do not point a different launcher at an existing cluster. Then, in another terminal:
 
 ```sh
 npm run db:migrate
 npm run db:seed
 ```
 
-Start the local chain in another terminal:
+Start a persistent development chain in terminal 2:
 
 ```sh
-npm run chain
+node node_modules/ganache/dist/node/cli.js --server.host 127.0.0.1 --chain.chainId 31337 --chain.networkId 31337 --wallet.mnemonic 'test test test test test test test test test test test junk' --database.dbPath .local/ethereum --logging.quiet
 ```
 
-Deploy and configure its disposable signer:
+This public mnemonic is solely a disposable local development identity. Never fund it or use it on a public network. In terminal 3:
 
 ```sh
+npm run test:contract
 npm run deploy
 node scripts/configure-local-chain.mjs
+npm run build
+npm run dev
 ```
 
-`configure-local-chain.mjs` works only with development mode and chain 31337. It loads Hardhat's publicly known local development signer into `.env`. Never fund this signer or use it on a public network. For another network, configure `CONTRACT_ADDRESS`, `CHAIN_ID`, `RPC_URL` and a separately authorized `BLOCKCHAIN_PRIVATE_KEY` manually.
+In terminal 4: `npm run worker`. Open http://localhost:5173. Health: `curl --fail http://127.0.0.1:4000/api/health`; a connected database returns HTTP 200. Swagger: http://localhost:4000/api/docs. Contract deployment and signer configuration must match the running chain; the worker checks the registry and writer authority. `npm run chain` is an alternative EPHEMERAL Hardhat node: restarting it loses commitments. Use persistent Ganache for evidence continuity.
 
-Start the applications and the worker in separate terminals:
+## Restart retained local state
+
+Stop the fresh-install foreground terminals with Ctrl+C before using the all-services launcher. With existing `.env`, migrated PostgreSQL data, persistent Ganache data, deployed registry and built application:
 
 ```sh
-npm run dev
-npm run worker
+sh scripts/local.sh
+# Separate terminal in the same checkout:
+sh scripts/local.sh stop
 ```
 
-Open [ChainMed](http://localhost:5173). API: [health](http://localhost:4000/api/health), [Swagger UI](http://localhost:4000/api/docs). Use **localhost**, matching `WEB_ORIGIN`. The worker anchors events every five seconds and reconciles the complete inventory every five minutes. Reload views to see background changes. Pending anchoring is a real queue state, not a simulated success.
+The launcher supports native PostgreSQL, API port 4000, frontend 5173 and RPC 8545; it reads the database port from `.env`. It does not migrate, seed, deploy or reset. It refuses occupied service ports. Its optional Mac-specific Node path falls back to Node on PATH. Logs and PID files stay under `.local`. Retain `.env`, `.local/postgres`, `.local/ethereum`, registry address and receipt information together. Back up stopped services privately. Test restoration in a separate directory and ports before using restored state. Never start a new chain against an old audit database expecting verification to succeed.
 
-### Fictional accounts
+## Synthetic demonstration workflow
 
-| Email | Role |
-| --- | --- |
-| admin@chainmed.demo | System administrator |
-| staff@chainmed.demo | Care staff |
-| auditor@chainmed.demo | Auditor |
-| citizen@chainmed.demo | Citizen |
+Seeded accounts are `citizen@chainmed.demo`, `admin@chainmed.demo`, `staff@chainmed.demo`, `auditor@chainmed.demo`. Use your private `SEED_PASSWORD`; seeding does not overwrite existing passwords. Public registration creates citizens only.
 
-All seeded passwords come from **your local `SEED_PASSWORD` value** in `.env`; no fixed demo password is shipped. Seeding is idempotent and does not overwrite existing account passwords. Registration always creates a citizen.
+1. Citizen: sign in, Report an incident, submit a fictional welfare check; follow its reference.
+2. Administrator: Care incidents, open the report, move to Under review, assign Jamie Okello.
+3. Staff: open the assigned report, save an operational note, move to In progress.
+4. Auditor: Audit trail, wait for confirmed anchors, Verify full inventory, inspect an event and its digest/transaction, export evidence; review integrity findings.
 
-## Validation
+The API enforces role, active session and ownership/assignment scope. Supported writes atomically commit the business change, audit event and durable outbox task. Canonical JSON is SHA-256 hashed; the worker sends identifiers/digests to the registry. Full-inventory verification unions database, outbox and registry identifiers, so deletion is detectable against retained commitments. Findings and investigation notes do not repair or replace original evidence. A separate digest-link check does not prove complete historical preservation.
 
-With PostgreSQL, the local chain, API, frontend and worker running:
+## Isolated automated verification
+
+Never copy a presentation `.env` into a testing checkout. Use a new local database/cluster and a non-presentation port (e.g. 55439). Set `DATABASE_URL` explicitly. Generate the Prisma client first. Contract tests compile with the npm-pinned Solidity compiler.
 
 ```sh
 npm run typecheck
 npm run build
 npm run test:contract
-npm test
-npx playwright install chromium
-npm run test:e2e
-npm run measure
+sh scripts/test-local.sh
 ```
 
-Tests use a fresh `chainmed_test_*` PostgreSQL schema per run and deploy a separate registry. Each run creates isolated fictional identities. Contract compilation must have run before `npm test` (the contract test command does this). API tests exercise actual PostgreSQL transactions and local Ethereum, not mocked persistence. Browser tests run sequentially and share a fictional incident across roles. Do not run integration and performance suites concurrently because both use the test inventory. On a repeated browser run, the newest matching report is used.
+The integration wrapper starts a separate loopback Hardhat node on 28545, deploys a dedicated registry and migrates a randomly named PostgreSQL schema. Tests exercise actual transactions, authentication, RBAC, scope, hashing, anchoring, tampering/deletion, retries and receipt recovery. The database hostname is checked before test migrations. The wrapper stops its blockchain when finished; test schemas remain in the disposable database. JSON reports are gitignored under `.local`.
 
-Reports in `docs/testing/` are generated by actual executions. `docs/screenshots/` contains actual browser screenshots. Performance measurements describe this local environment only. See [testing methodology](docs/testing/README.md).
+Browser checks require a separately migrated/seeded database and registry, backend, frontend and worker. Set `CHAINMED_E2E_ISOLATED=1`, `CHAINMED_E2E_URL=http://localhost:5273`, and a matching backend `WEB_ORIGIN` and proxy target. Do not target presentation port 5173.
 
-## Demonstrate the research contribution
+```sh
+npx playwright install chromium
+npm run test:e2e
+```
 
-Follow [the demonstration guide](docs/DEMO.md): submit as citizen; review and assign as admin; update as staff; verify as auditor; modify/delete an isolated demo fixture with a development-only CLI; reconcile the full inventory; investigate the resulting notification. There is no audit update/delete API.
+For a fully automated fresh disposable browser environment, run `node scripts/test-browser-local.mjs` in a new checkout after dependency installation, client generation, build and contract compilation. It refuses an existing `.env` or cluster, uses ports 55439/28545/4109/5273, generates private random credentials, seeds and deploys only that new environment, runs the browser suite and verifies all persisted commitments, then stops its child services.
 
-## Architecture and scope
+Five browser scenarios share synthetic records and test citizen reporting, admin assignment, staff response, auditor verification/export and mobile navigation. Outputs are excluded from Git. Test reports must be interpreted with the source revision and environment that actually produced them.
 
-- `frontend/`: React 19, TypeScript, Vite, Tailwind, accessible forms and responsive role-aware navigation.
-- `backend/`: Express, Zod, Prisma 6, JWT sessions, bcrypt, audit service, durable anchoring worker, verification and reports.
-- `backend/prisma/`: normalized PostgreSQL schema, committed migration and development seed.
-- `blockchain/`: Solidity `ChainMedAuditRegistry`, Hardhat deployment and authorization tests.
-- `tests/`: unit, PostgreSQL/API/blockchain integration, browser and performance checks.
-- `docs/`: requirements, schema, API reference, diagrams, security assumptions and dissertation support.
+`tests/performance/measure.ts` is an optional historical single-run harness, not the later repeated experiment. It requires an isolated local test registry on 28545 and `.local/test-deployment.json` from integration setup. Run it only while that matching isolated chain remains alive (`npm run measure`). It writes synthetic events, so never use retained data. Historical results are not attributed to later commits. No performance experiment is required for normal startup.
 
-The centralized permission matrix lives in `backend/src/services/permissions.ts`. Every protected endpoint authenticates against an active database session and current user role. Refresh tokens are random, hashed in PostgreSQL, rotated, and delivered in HTTP-only SameSite Strict cookies. Access tokens stay in browser memory. Cookie operations require an exact trusted Origin. Operational writes and audit+outbox inserts share a transaction. Audit chain-head selection and worker signer use PostgreSQL advisory locks. Incident updates require the current version, preventing lost updates; creation requires a per-user idempotency UUID.
+## Limits and troubleshooting
 
-### Material limitations
+A single machine owner controls both stores. Verification detects discrepancies against surviving commitments; it does not establish clinical truth, complete capture or independently governed immutability. No recruited-user or production-load study is claimed. A compromised signer can register false new evidence. Canonicalisation and predecessor-link assurance have bounded coverage. Dependencies require security review before production use.
 
-This is a capstone system for fictional demonstrations, not a certified emergency dispatch or clinical platform. A local single-node chain cannot provide the trust properties of an independently administered decentralized network. A compromised signer can anchor false new evidence; a database owner can change application records. The integrity engine detects divergence from existing chain commitments, not whether the original report was truthful. Deployment keys and registry address must be retained for evidence continuity. See [threat model](docs/security/THREAT_MODEL.md).
+Password-reset delivery is development-only; production delivery is not implemented. No external email or cloud connection is needed after dependencies are installed. Pending anchoring is real asynchronous work: check RPC, chain ID, deployed address, authorised signer and worker logs. RPC failures are infrastructure errors, not proof of tampering. For 403 refresh errors, match the exact `WEB_ORIGIN` including port. For missing Prisma engines, rerun `npm run db:generate` with network access. Keep runtime versions and lockfiles; do not delete data to fix an apparent integrity failure.
 
-Production password reset delivery deliberately returns 503 until an external delivery service is integrated; development exposes reset tokens for local demonstration only. There is no outbound email integration. API binds to loopback; production needs a TLS reverse proxy, least-privilege database credentials, backups, external chain governance, shared rate limiting and operational monitoring. Full-inventory verification is sequential and the UI shows the latest 100 verification runs; large deployments need indexed per-event results and chunked jobs. Exports are redacted and limited to 5000 filtered records.
+## Development provenance
 
-## Troubleshooting and reset
-
-- Prisma cannot find an engine: rerun `npm run db:generate` with network access. On constrained hosts, use `XDG_CACHE_HOME=/tmp/chainmed-cache`.
-- Connection refused: start PostgreSQL and Hardhat before migrating, deploying or testing.
-- Refresh returns 403: use the URL in `WEB_ORIGIN`, including its port; restart the API after changing `.env`.
-- Pending/failed anchors: start the worker, check authorized signer, contract address, RPC and chain ID. Queue entries retry with capped exponential backoff; they are retained on errors.
-- Blockchain restart: Hardhat state is ephemeral. A new chain loses old commitments. For a clean demonstration reset, stop all services, create a fresh database name in `.env` (or explicitly reset the dedicated disposable Docker volume), start the database, migrate, seed, restart Hardhat, deploy, configure, and restart API/worker. Never reset a database holding evidence you need to preserve.
-- The native PostgreSQL launcher stores data in gitignored `.local/postgres`; stop it with Ctrl+C. Docker data is in a named volume.
-
-Development progress and test history: [docs/PROGRESS.md](docs/PROGRESS.md).
+The initial import and five Azure-related successors remain in Git history. `archive/azure-attempt-20261110` preserves the deployment tip. The final submission restores the working local architecture and excludes Azure workflows/container deployment artefacts from its current tree. The original 13 November evaluated source freeze was not recovered as a single authenticated archive. Later final verification is a distinct run and does not relabel historical experiments. Research material present in historical commits is retained as history; excluding it from the current tree does not erase those earlier versions.

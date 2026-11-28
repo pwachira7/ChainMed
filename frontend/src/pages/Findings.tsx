@@ -1,93 +1,165 @@
-import React from "react";
-import { useState } from "react";
-import { ArrowUpRight, ShieldCheck, X, AlertTriangle } from "lucide-react";
-import { Badge } from "../components/ui";
-import { ErrorBox } from "../components/ui";
-import { Pager } from "../components/ui";
-import { Heading } from "../components/ui";
+import React, { useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Badge, ErrorBox, Heading, Pager } from "../components/ui";
+import {
+  SearchFilters,
+  useFilters,
+  options,
+} from "../components/SearchFilters";
 import { useData } from "../hooks/useData";
+import { useAuth } from "../contexts/AuthContext";
 import { post } from "../services/api";
-import { human, date } from "../utils/format";
-
+import { date, human } from "../utils/format";
 export function Findings() {
-  const [page, setPage] = useState(1);
-  const [status, setStatus] = useState("");
-  const { data, error, reload } = useData(
-    "/findings?" +
-      new URLSearchParams({
-        page: String(page),
-        ...(status ? { status } : {}),
-      }),
+  const [params] = useSearchParams();
+  const f = useFilters({ findingId: params.get("findingId") ?? "" });
+  const { data, error, loading, reload } = useData(
+    "/findings" + f.query + "&limit=5",
   );
+  const { user } = useAuth();
   const [selected, setSelected] = useState<any>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
   return (
     <>
       <Heading
         title="Integrity findings"
-        description="Investigate concerns, preserve evidence, and document the outcome."
+        description="Preserve detection evidence, recheck the affected event, and document decisions."
       />
       <ErrorBox error={error || err} />
-      <div className="filters">
-        <select
-          aria-label="Finding status"
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value);
-            setPage(1);
-          }}
-        >
-          <option value="">All investigation statuses</option>
-          {["OPEN", "ACKNOWLEDGED", "CLOSED", "FALSE_ALARM"].map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
-      </div>
-      <div className="finding-list">
-        {data?.data.map((f: any) => (
-          <section className="panel finding" key={f.id}>
-            <div className={"finding-icon " + f.severity.toLowerCase()}>
-              <AlertTriangle size={23} />
+      {message && <p role="status">{message}</p>}
+      <SearchFilters
+        context="findings"
+        f={f}
+        choices={{
+          status: {
+            label: "Investigation status",
+            options: options(["OPEN", "ACKNOWLEDGED", "CLOSED", "FALSE_ALARM"]),
+          },
+          result: {
+            label: "Finding type",
+            options: options([
+              "HASH_MISMATCH",
+              "MISSING_BLOCKCHAIN_ANCHOR",
+              "MISSING_OFF_CHAIN_RECORD",
+              "VERIFICATION_ERROR",
+            ]),
+          },
+        }}
+      />
+      <p>
+        Acknowledged means seen, not fixed. Administrators document operational
+        responses; auditors decide investigation closure.
+      </p>
+      <Pager
+        page={f.page}
+        setPage={f.setPage}
+        total={data?.pagination.total ?? 0}
+        pageSize={5}
+      />
+      {loading ? (
+        <p role="status">Loading findings…</p>
+      ) : data?.data.length ? (
+        data.data.map((item: any) => (
+          <section className="panel mt" key={item.id}>
+            <div className="finding-title">
+              <h2>{human(item.result)}</h2>
+              <Badge value={item.status} />
             </div>
-            <div>
-              <div className="finding-title">
-                <h2>{human(f.result)}</h2>
-                <Badge value={f.status} />
-              </div>
-              <p>{f.detail}</p>
-              <small>
-                {date(f.detectedAt)} · Event{" "}
-                <span className="mono">{f.eventId}</span> · {f.severity}
-              </small>
-              {f.notes.map((n: any, index: number) => (
-                <blockquote key={index}>
-                  {n.text}
+            <p>
+              {item.result === "VERIFICATION_ERROR"
+                ? "Service unavailable: no tampering conclusion."
+                : "Integrity discrepancy: preserve and investigate the affected evidence."}
+            </p>
+            <p>Originally detected {date(item.detectedAt)}</p>
+            <p>
+              Event: <code>{item.eventId}</code>{" "}
+              {item.event && (
+                <Link to={"/audit/" + item.eventId}>
+                  View evidence {item.event.reference ?? ""}
+                </Link>
+              )}
+            </p>
+            <h3>Original detection evidence</h3>
+            <p>{item.detail}</p>
+            <h3>Latest relevant check</h3>
+            {item.latestCheck ? (
+              <p>
+                <Badge value={item.latestCheck.result} />{" "}
+                {date(item.latestCheck.checkedAt)} · {item.latestCheck.detail}{" "}
+                <Link to={"/audit/runs/" + item.latestCheck.runId}>
+                  Run details
+                </Link>
+              </p>
+            ) : (
+              <p>
+                No event-specific result recorded. A missing row does not
+                prevent a recheck.
+              </p>
+            )}
+            <button
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const r = await post("/findings/" + item.id + "/recheck");
+                  setMessage(
+                    "Recheck recorded. Review its results; investigation status was preserved. Run " +
+                      r.data.id,
+                  );
+                  await reload();
+                } catch (e) {
+                  setErr((e as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {item.eventId === "infrastructure"
+                ? "Recheck service and full inventory"
+                : "Recheck affected event"}
+            </button>
+            <h3>Investigation history</h3>
+            {item.notes.length ? (
+              item.notes.map((n: any, i: number) => (
+                <blockquote key={i}>
+                  <p>{n.text}</p>
                   <small>
-                    {date(n.timestamp)} · {n.status}
+                    {n.reviewer?.name ??
+                      (n.actorId
+                        ? "Account unavailable"
+                        : "Actor not recorded")}{" "}
+                    · {n.actorRole ? human(n.actorRole) : "Role not recorded"} ·{" "}
+                    {date(n.timestamp)} · {human(n.status)}
+                  </small>
+                  <small>
+                    Permanent user ID: {n.actorId ?? "Not recorded"} · Name is
+                    current profile display
                   </small>
                 </blockquote>
-              ))}
-            </div>
-            {!["CLOSED", "FALSE_ALARM"].includes(f.status) && (
-              <button onClick={() => setSelected(f)}>
-                Investigate <ArrowUpRight size={15} />
-              </button>
+              ))
+            ) : (
+              <p>No investigation response recorded.</p>
+            )}
+            {!["CLOSED", "FALSE_ALARM"].includes(item.status) && (
+              <button onClick={() => setSelected(item)}>Investigate</button>
             )}
           </section>
-        ))}
-      </div>
-      {data?.data.length === 0 && (
+        ))
+      ) : (
         <section className="panel empty">
-          <ShieldCheck size={32} />
-          <h2>No findings here</h2>
-          <p>Run an integrity verification to check the audit inventory.</p>
+          <h2>No matching findings</h2>
+          <p>
+            Clear filters or run a verification to inspect the current evidence.
+          </p>
         </section>
       )}
       <Pager
-        page={page}
-        setPage={setPage}
+        page={f.page}
+        setPage={f.setPage}
         total={data?.pagination.total ?? 0}
+        pageSize={5}
       />
       {selected && (
         <div className="modal-backdrop">
@@ -100,21 +172,23 @@ export function Findings() {
             <button
               className="close"
               aria-label="Close"
+              disabled={busy}
               onClick={() => setSelected(null)}
             >
-              <X size={20} />
+              ×
             </button>
             <h2 id="investigate-title">Document investigation</h2>
             <p>{selected.detail}</p>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
+                if (busy) return;
                 setBusy(true);
-                const f = new FormData(e.currentTarget);
+                const form = new FormData(e.currentTarget);
                 try {
                   await post(
                     "/findings/" + selected.id,
-                    { status: f.get("status"), note: f.get("note") },
+                    { status: form.get("status"), note: form.get("note") },
                     "PATCH",
                   );
                   setSelected(null);
@@ -129,11 +203,19 @@ export function Findings() {
               <label>
                 Investigation status
                 <select name="status">
-                  <option value="ACKNOWLEDGED">Acknowledged</option>
-                  <option value="CLOSED">Close with documented outcome</option>
-                  <option value="FALSE_ALARM">
-                    False alarm with justification
+                  <option value="ACKNOWLEDGED">
+                    Acknowledged — operational response
                   </option>
+                  {user!.role === "AUDITOR" && (
+                    <>
+                      <option value="CLOSED">
+                        Close with documented outcome
+                      </option>
+                      <option value="FALSE_ALARM">
+                        False alarm with justification
+                      </option>
+                    </>
+                  )}
                 </select>
               </label>
               <label>

@@ -91,6 +91,9 @@ export async function anchorOnce() {
               status: "FAILED",
               leaseUntil: null,
               lastError: (
+                // Ganache supplies revert reasons inside the JSON-RPC error data.
+                (error as { info?: { error?: { data?: { reason?: string } } } })
+                  .info?.error?.data?.reason ??
                 (error as { shortMessage?: string }).shortMessage ??
                 (error as Error).message
               ).slice(0, 500),
